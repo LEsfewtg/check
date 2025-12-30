@@ -1,0 +1,399 @@
+repeat task.wait() until game:IsLoaded()
+repeat task.wait() until game.Players and game.Players.LocalPlayer
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local StatsService = game:GetService("Stats")
+
+local plr = Players.LocalPlayer
+local CommF = RS:WaitForChild("Remotes"):WaitForChild("CommF_")
+
+-- ===== CONFIG =====
+getgenv().GUI_CFG = {
+	UpdateDelay = 1.0,
+
+	-- Dojo Belt order chuẩn
+	BeltOrder = {"White","Yellow","Orange","Green","Blue","Purple","Red","Black"},
+
+	-- Material hiển thị (match theo keyword, không sợ lệch tên)
+	Materials = {
+		{Label="Scale", Keywords={"Dragon Scale"}},
+		{Label="Ember", Keywords={"Blaze Ember"}},
+		{Label="Bones", Keywords={"Dinosaur Bones"}},
+		{Label="Egg",   Keywords={"Dragon Egg"}},
+	},
+
+	CheckRainbowByFinalHeroTitle = true,
+}
+
+-- ===== CODE BẠN ĐƯA (GIỮ NGUYÊN) =====
+function v908(k111)
+	local a = ""
+	local ddd = game.ReplicatedStorage.Remotes.CommF_
+	local tuoi = ddd:InvokeServer("getInventory")
+	if tuoi then
+		for _, v in pairs(tuoi) do
+			if v.Type == k111 then
+				a = a .. v.Name .. ", "
+			end
+		end
+	end
+	return a
+end
+
+function v999()
+	local a = ""
+	local ddd = game.ReplicatedStorage.Remotes.CommF_
+	local tuoi = ddd:InvokeServer("getInventory")
+	if tuoi then
+		for _, v in pairs(tuoi) do
+			if v.Type == "Material" then
+				if a ~= "" then
+					a = a .. ", "
+				end
+				a = a .. v.Name .. ": " .. v.Count
+			end
+		end
+	end
+	return a
+end
+
+local function hasFinalHeroTitle()
+	local ok, data = pcall(function()
+		return CommF:InvokeServer("getTitles")
+	end)
+	if not ok or not data then
+		warn("[TitleCheck] okx", data)
+		return false
+	end
+	for _, info in pairs(data) do
+		if info.Unlocked and (info.Index == 168 or info.Name == "Final Hero") then
+			return true
+		end
+	end
+	return false
+end
+-- =====================================
+
+local function getFragmentsValue()
+	local d = plr:FindFirstChild("Data")
+	if d then
+		local f = d:FindFirstChild("Fragments")
+		if f and (f:IsA("IntValue") or f:IsA("NumberValue")) then
+			return f.Value
+		end
+	end
+	local ls = plr:FindFirstChild("leaderstats")
+	if ls then
+		local f = ls:FindFirstChild("Fragments")
+		if f and (f:IsA("IntValue") or f:IsA("NumberValue")) then
+			return f.Value
+		end
+	end
+	return 0
+end
+
+local function getInventory()
+	local ok, inv = pcall(function()
+		return CommF:InvokeServer("getInventory")
+	end)
+	if ok and type(inv) == "table" then
+		return inv
+	end
+	return {}
+end
+
+local function countMaterialByKeywords(inv, keywords)
+	local total = 0
+	for _, v in pairs(inv) do
+		if type(v) == "table" and v.Type == "Material" and type(v.Name) == "string" then
+			local nm = string.lower(v.Name)
+			for _, kw in ipairs(keywords) do
+				kw = string.lower(tostring(kw))
+				if nm:find(kw, 1, true) then
+					total = total + (tonumber(v.Count) or 0)
+					break
+				end
+			end
+		end
+	end
+	return total
+end
+
+local function buildBeltRankMap(order)
+	local m = {}
+	for i, c in ipairs(order) do m[c] = i end
+	return m
+end
+
+local function getCurrentNextBelt(inv, order)
+	local rankMap = buildBeltRankMap(order)
+	local bestRank, bestColor = 0, nil
+
+	for _, v in pairs(inv) do
+		if type(v) == "table" and type(v.Name) == "string" then
+			local color = v.Name:match("^Dojo Belt %((.+)%)$")
+			if color and rankMap[color] then
+				local r = rankMap[color]
+				if r > bestRank then
+					bestRank, bestColor = r, color
+				end
+			end
+		end
+	end
+
+	if not bestColor then
+		return "None", order[1], 0, #order
+	end
+
+	local nextColor = order[bestRank + 1] or "Max"
+	return bestColor, nextColor, bestRank, #order
+end
+
+-- ===== COLOR TAGS =====
+local function ctag(rgb, txt)
+	return string.format("<font color='%s'>%s</font>", rgb, txt)
+end
+
+local function beltColorTag(color)
+	local map = {
+		White  = "rgb(255,255,255)",
+		Yellow = "rgb(255,255,0)",
+		Orange = "rgb(255,165,0)",
+		Green  = "rgb(0,255,0)",
+		Blue   = "rgb(80,170,255)",
+		Purple = "rgb(190,120,255)",
+		Red    = "rgb(255,70,70)",
+		Black  = "rgb(200,200,200)",
+		None   = "rgb(200,200,200)",
+		Max    = "rgb(255,255,255)",
+	}
+	local rgb = map[color] or "rgb(255,255,255)"
+	return ctag(rgb, color)
+end
+
+local MAT_COLOR = {
+	Scale = "rgb(255,255,0)",
+	Ember = "rgb(255,120,60)",
+	Bones = "rgb(200,200,200)",
+	Egg   = "rgb(120,255,120)",
+}
+
+-- ===== FPS / PING / SERVER =====
+local fps = 0
+do
+	local frames = 0
+	local last = os.clock()
+	RunService.RenderStepped:Connect(function()
+		frames += 1
+		local now = os.clock()
+		if now - last >= 1 then
+			fps = math.floor((frames / (now - last)) + 0.5)
+			frames = 0
+			last = now
+		end
+	end)
+end
+
+local function getPingMs()
+	local ok, s = pcall(function()
+		local net = StatsService:FindFirstChild("Network")
+		if not net then return nil end
+		local ssi = net:FindFirstChild("ServerStatsItem")
+		if not ssi then return nil end
+
+		local item = ssi:FindFirstChild("Data Ping") or ssi:FindFirstChild("Ping")
+		if not item or not item.GetValueString then return nil end
+		return item:GetValueString()
+	end)
+	if not ok or not s then return nil end
+	local n = tonumber((tostring(s):match("(%d+)%s*ms")) or (tostring(s):match("(%d+)")))
+	return n
+end
+
+local function colorByPing(ms)
+	if not ms then return "rgb(200,200,200)" end
+	if ms <= 100 then return "rgb(0,255,0)" end
+	if ms <= 200 then return "rgb(255,255,0)" end
+	return "rgb(255,70,70)"
+end
+
+local function colorByFps(v)
+	if not v then return "rgb(200,200,200)" end
+	if v >= 50 then return "rgb(0,255,0)" end
+	if v >= 30 then return "rgb(255,255,0)" end
+	return "rgb(255,70,70)"
+end
+
+-- ===== EXTRA CHECKS (V908/V999) cache để đỡ spam =====
+local extraCache = {
+	t = 0,
+	accList = "",
+	matList = "",
+}
+
+-- ✅ FIX: Valkyrie Helm nằm trong Type "Wear"
+local function refreshExtra()
+	if os.clock() - extraCache.t < 3 then return end -- refresh mỗi 3s
+	extraCache.t = os.clock()
+
+	extraCache.accList = v908("Wear") or "" -- CHỈ DÙNG WEAR
+	extraCache.matList = v999() or ""
+end
+
+local function hasValkyrieHelmFromV908()
+	local s = tostring(extraCache.accList or ""):lower()
+	return s:find("valkyrie helm", 1, true) ~= nil
+		or s:find("valkyrie helmet", 1, true) ~= nil
+end
+
+local function mirrorFractalCountFromV999()
+	local s = tostring(extraCache.matList or "")
+	local c = s:match("[Mm]irror%s+[Ff]ractal:%s*(%d+)")
+	return tonumber(c) or 0
+end
+
+-- ===== GUI (TEXT ONLY, TOP CENTER) =====
+local gui = Instance.new("ScreenGui")
+gui.Name = "HudTextOnlyGui"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = (gethui and gethui()) or plr:WaitForChild("PlayerGui")
+
+local holder = Instance.new("Frame")
+holder.BackgroundTransparency = 1
+holder.Size = UDim2.new(0, 900, 0, 190)
+holder.AnchorPoint = Vector2.new(0.5, 0)
+holder.Position = UDim2.new(0.5, 0, 0, 10)
+holder.Parent = gui
+
+local list = Instance.new("UIListLayout")
+list.FillDirection = Enum.FillDirection.Vertical
+list.SortOrder = Enum.SortOrder.LayoutOrder
+list.Padding = UDim.new(0, 1)
+list.Parent = holder
+
+local function makeLine(height)
+	local wrap = Instance.new("Frame")
+	wrap.BackgroundTransparency = 1
+	wrap.Size = UDim2.new(1, 0, 0, height)
+	wrap.Parent = holder
+
+	local sh = Instance.new("TextLabel")
+	sh.BackgroundTransparency = 1
+	sh.Size = UDim2.new(1, 0, 1, 0)
+	sh.Position = UDim2.new(0, 1, 0, 1)
+	sh.Font = Enum.Font.GothamBold
+	sh.TextSize = 18
+	sh.TextXAlignment = Enum.TextXAlignment.Center
+	sh.TextColor3 = Color3.fromRGB(0, 0, 0)
+	sh.TextTransparency = 0.15
+	sh.RichText = true
+	sh.Parent = wrap
+
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.Size = UDim2.new(1, 0, 1, 0)
+	t.Font = Enum.Font.GothamBold
+	t.TextSize = 18
+	t.TextXAlignment = Enum.TextXAlignment.Center
+	t.TextColor3 = Color3.fromRGB(255, 255, 255)
+	t.TextStrokeTransparency = 0.15
+	t.RichText = true
+	t.Parent = wrap
+
+	return t, sh
+end
+
+local L1,S1 = makeLine(24)
+local L2,S2 = makeLine(24)
+local L3,S3 = makeLine(24)
+local L4,S4 = makeLine(24)
+local L5,S5 = makeLine(24)
+local L6,S6 = makeLine(24)
+
+local function setLine(lbl, sh, text)
+	lbl.Text = text
+	sh.Text = text
+end
+
+local function updateHud()
+	local cfg = getgenv().GUI_CFG
+	local inv = getInventory()
+	refreshExtra()
+
+	local cur, nxt, curRank, totalRank = getCurrentNextBelt(inv, cfg.BeltOrder)
+	local frags = getFragmentsValue()
+
+	-- materials with colors
+	local parts = {}
+	for _, it in ipairs(cfg.Materials) do
+		local c = countMaterialByKeywords(inv, it.Keywords or {})
+		local rgb = MAT_COLOR[it.Label] or "rgb(255,255,255)"
+		table.insert(parts, ctag(rgb, it.Label .. ": " .. tostring(c)))
+	end
+	local matText = table.concat(parts, " | ")
+
+	local rainbowYes = false
+	if cfg.CheckRainbowByFinalHeroTitle then
+		rainbowYes = hasFinalHeroTitle()
+	end
+	local rainbowText = rainbowYes and ctag("rgb(0,255,0)","Yes") or ctag("rgb(255,70,70)","No")
+
+	-- Valkyrie Helm (v908 Wear) + Mirror Fractal (v999)
+	local hasValk = hasValkyrieHelmFromV908()
+	local valkText = hasValk and ctag("rgb(0,255,0)","Yes") or ctag("rgb(255,70,70)","No")
+
+	local mirrorCnt = mirrorFractalCountFromV999()
+	local mirrorRgb = (mirrorCnt > 0) and "rgb(80,170,255)" or "rgb(255,70,70)"
+	local mirrorText = ctag(mirrorRgb, "x" .. tostring(mirrorCnt))
+
+	-- username / server / ping / fps
+	local uname = plr and plr.Name or "?"
+	local pcount = #Players:GetPlayers()
+
+	local ping = getPingMs()
+	local pingTxt = ping and (tostring(ping) .. "ms") or "--"
+	local pingColor = colorByPing(ping)
+
+	local fpsTxt = tostring(fps or 0)
+	local fpsColor = colorByFps(fps)
+
+	setLine(L1,S1,
+		ctag("rgb(255,255,255)","Current: ") ..
+		beltColorTag(cur) ..
+		ctag("rgb(255,255,255)", string.format(" (%d/%d) | Next: ", curRank, totalRank)) ..
+		beltColorTag(nxt)
+	)
+
+	setLine(L2,S2,
+		ctag("rgb(255,255,255)","Fragments: ") ..
+		ctag("rgb(255,0,255)", tostring(frags))
+	)
+
+	setLine(L3,S3, matText)
+
+	setLine(L4,S4,
+		ctag("rgb(255,255,255)","Rainbow: ") .. rainbowText
+	)
+
+	setLine(L5,S5,
+		ctag("rgb(255,255,255)","Valkyrie Helm: ") .. valkText ..
+		ctag("rgb(255,255,255)"," | Mirror Fractal: ") .. mirrorText
+	)
+
+	setLine(L6,S6,
+		ctag("rgb(255,255,255)","User: ") .. ctag("rgb(190,120,255)", uname) ..
+		ctag("rgb(255,255,255)"," | Server: ") .. ctag("rgb(255,255,0)", tostring(pcount)) ..
+		ctag("rgb(255,255,255)"," | Ping: ") .. ctag(pingColor, pingTxt) ..
+		ctag("rgb(255,255,255)"," | FPS: ") .. ctag(fpsColor, fpsTxt)
+	)
+end
+
+task.spawn(function()
+	while gui.Parent do
+		pcall(updateHud)
+		task.wait((getgenv().GUI_CFG and getgenv().GUI_CFG.UpdateDelay) or 1.0)
+	end
+end)
